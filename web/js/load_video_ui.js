@@ -149,9 +149,14 @@ app.registerExtension({
                 const cropWWidget = this.widgets.find((w) => w.name === "crop_w");
                 const cropHWidget = this.widgets.find((w) => w.name === "crop_h");
 
-                // Added by this extraction pack: single-frame mode widgets
+                // Added by this extraction pack: single-frame mode widgets.
+                // Row 1 uses the original single_frame_index; rows 2-4 use
+                // single_frame_index_2..4 (single_image_1..4 outputs).
                 const singleFrameModeWidget = this.widgets.find((w) => w.name === "single_frame_mode");
-                const singleFrameIndexWidget = this.widgets.find((w) => w.name === "single_frame_index");
+                const singleFrameIndexWidgets = [
+                    "single_frame_index", "single_frame_index_2",
+                    "single_frame_index_3", "single_frame_index_4",
+                ].map((name) => this.widgets.find((w) => w.name === name));
 
                 // ====================================================================
                 // WIDGET HIDING & SYNC ENGINE
@@ -993,61 +998,91 @@ app.registerExtension({
                 container.appendChild(trimArea);
 
                 // ====================================================================
-                // SINGLE-FRAME MODE CONTROLS (added by this extraction pack)
-                // Toggle + slider + number input + prev/next, synced with the
-                // single_frame_mode / single_frame_index widgets and the preview.
+                // SINGLE-FRAME CONTROLS (added by this extraction pack)
+                // Header toggle switches the MAIN images output to frame 1
+                // (single_frame_mode).  Below it, four compact rows select
+                // the frames for the always-on single_image_1..4 outputs
+                // (row 1 = single_frame_index, rows 2-4 =
+                // single_frame_index_2..4).  Rows stay enabled regardless
+                // of the toggle; operating a row seeks the preview to that
+                // frame and pauses.
                 // ====================================================================
-                const singleFrameRow = document.createElement("div");
-                Object.assign(singleFrameRow.style, {
+                const singleFrameHeader = document.createElement("div");
+                Object.assign(singleFrameHeader.style, {
                     display: "flex", alignItems: "center", gap: "8px",
                     color: "#ccc", fontSize: "12px", userSelect: "none",
                 });
-
                 const singleFrameToggle = document.createElement("input");
                 singleFrameToggle.type = "checkbox";
-                singleFrameToggle.title = "Output only the selected frame";
+                singleFrameToggle.title = "Make the main images output only frame 1 (same as single_image_1); trim range is ignored and audio is empty while on";
                 const singleFrameLabel = document.createElement("label");
-                singleFrameLabel.textContent = "Single frame";
+                singleFrameLabel.textContent = "Single frame main output";
+                singleFrameLabel.title = singleFrameToggle.title;
                 singleFrameLabel.style.cursor = "pointer";
                 singleFrameLabel.onclick = () => singleFrameToggle.click();
+                const singleFrameHint = document.createElement("span");
+                singleFrameHint.textContent = "(single_image_1–4 always output)";
+                Object.assign(singleFrameHint.style, { color: "#888", fontSize: "11px" });
+                singleFrameHeader.append(singleFrameToggle, singleFrameLabel, singleFrameHint);
+                trimArea.appendChild(singleFrameHeader);
 
-                const singleFramePrev = document.createElement("button");
-                singleFramePrev.textContent = "◀";
-                singleFramePrev.title = "Previous frame";
-                const singleFrameNext = document.createElement("button");
-                singleFrameNext.textContent = "▶";
-                singleFrameNext.title = "Next frame";
-                for (const b of [singleFramePrev, singleFrameNext]) {
-                    Object.assign(b.style, {
-                        background: "#1e293b", color: "#e2e8f0", border: "1px solid #334155",
-                        borderRadius: "4px", padding: "2px 8px", cursor: "pointer",
+                const singleFrameRows = singleFrameIndexWidgets.map((widget, rowIndex) => {
+                    const row = document.createElement("div");
+                    row.className = "single-frame-row";
+                    row.dataset.row = String(rowIndex + 1);
+                    row.dataset.widget = widget ? widget.name : "";
+                    Object.assign(row.style, {
+                        display: "flex", alignItems: "center", gap: "6px",
+                        color: "#ccc", fontSize: "12px", userSelect: "none",
                     });
-                }
+                    const label = document.createElement("span");
+                    label.textContent = `Frame ${rowIndex + 1}`;
+                    label.title = `Frame number for single_image_${rowIndex + 1} output`;
+                    Object.assign(label.style, { width: "52px", flex: "0 0 auto" });
 
-                const singleFrameSlider = document.createElement("input");
-                singleFrameSlider.type = "range";
-                singleFrameSlider.min = "0";
-                singleFrameSlider.max = "0";
-                singleFrameSlider.step = "1";
-                singleFrameSlider.style.flex = "1 1 auto";
+                    const prev = document.createElement("button");
+                    prev.textContent = "◀";
+                    prev.title = "Previous frame";
+                    const next = document.createElement("button");
+                    next.textContent = "▶";
+                    next.title = "Next frame";
+                    for (const b of [prev, next]) {
+                        Object.assign(b.style, {
+                            background: "#1e293b", color: "#e2e8f0",
+                            border: "1px solid #334155", borderRadius: "4px",
+                            padding: "1px 7px", cursor: "pointer", flex: "0 0 auto",
+                        });
+                    }
 
-                const singleFrameNumber = document.createElement("input");
-                singleFrameNumber.type = "number";
-                singleFrameNumber.min = "0";
-                singleFrameNumber.step = "1";
-                Object.assign(singleFrameNumber.style, {
-                    width: "72px", background: "#111", color: "#e2e8f0",
-                    border: "1px solid #334155", borderRadius: "4px", padding: "2px 4px",
+                    const slider = document.createElement("input");
+                    slider.type = "range";
+                    slider.min = "0";
+                    slider.max = "0";
+                    slider.step = "1";
+                    slider.style.flex = "1 1 auto";
+                    slider.style.minWidth = "0";
+
+                    const number = document.createElement("input");
+                    number.type = "number";
+                    number.min = "0";
+                    number.step = "1";
+                    Object.assign(number.style, {
+                        width: "64px", flex: "0 0 auto", background: "#111",
+                        color: "#e2e8f0", border: "1px solid #334155",
+                        borderRadius: "4px", padding: "1px 4px",
+                    });
+
+                    row.append(label, prev, slider, number, next);
+                    trimArea.appendChild(row);
+                    return { widget, row, slider, number, prev, next };
                 });
 
-                singleFrameRow.append(singleFrameToggle, singleFrameLabel, singleFramePrev,
-                    singleFrameSlider, singleFrameNumber, singleFrameNext);
-                trimArea.appendChild(singleFrameRow);
-
-                const seekToSingleFrame = () => {
-                    if (!singleFrameModeWidget || !singleFrameModeWidget.value) return;
+                const seekToSingleFrame = (rowIndex = 0, respectMode = false) => {
+                    if (respectMode && !(singleFrameModeWidget && singleFrameModeWidget.value)) return;
+                    const entry = singleFrameRows[rowIndex];
+                    if (!entry) return;
                     const fr = (frameRateWidget && frameRateWidget.value) || 24;
-                    const idx = Math.max(0, parseInt(singleFrameIndexWidget && singleFrameIndexWidget.value) || 0);
+                    const idx = Math.max(0, parseInt(entry.widget && entry.widget.value) || 0);
                     videoPreview.pause();
                     if (duration > 0) {
                         videoPreview.currentTime = Math.min(idx / fr, Math.max(0, duration - 0.001));
@@ -1057,57 +1092,67 @@ app.registerExtension({
                 node.syncSingleFrameUI = function () {
                     const fr = (frameRateWidget && frameRateWidget.value) || 24;
                     const maxIndex = duration > 0 ? Math.max(0, Math.ceil(duration * fr) - 1) : 0;
-                    singleFrameSlider.max = String(maxIndex);
-                    let idx = Math.max(0, parseInt(singleFrameIndexWidget && singleFrameIndexWidget.value) || 0);
-                    if (duration > 0 && idx > maxIndex) {
-                        idx = maxIndex;
-                        if (singleFrameIndexWidget) singleFrameIndexWidget.value = idx;
+                    singleFrameToggle.checked = !!(singleFrameModeWidget && singleFrameModeWidget.value);
+                    for (const entry of singleFrameRows) {
+                        entry.slider.max = String(maxIndex);
+                        let idx = Math.max(0, parseInt(entry.widget && entry.widget.value) || 0);
+                        if (duration > 0 && idx > maxIndex) {
+                            idx = maxIndex;
+                            if (entry.widget) entry.widget.value = idx;
+                        }
+                        entry.slider.value = String(idx);
+                        if (document.activeElement !== entry.number) {
+                            entry.number.value = String(idx);
+                        }
                     }
-                    const enabled = !!(singleFrameModeWidget && singleFrameModeWidget.value);
-                    singleFrameToggle.checked = enabled;
-                    singleFrameSlider.value = String(idx);
-                    if (document.activeElement !== singleFrameNumber) {
-                        singleFrameNumber.value = String(idx);
-                    }
-                    singleFrameSlider.disabled = !enabled;
-                    singleFrameNumber.disabled = !enabled;
-                    singleFramePrev.disabled = !enabled;
-                    singleFrameNext.disabled = !enabled;
                 };
 
-                const setSingleFrameIndex = (idx) => {
+                const setSingleFrameIndex = (rowIndex, idx) => {
+                    const entry = singleFrameRows[rowIndex];
+                    if (!entry) return;
                     idx = Math.max(0, parseInt(idx) || 0);
                     const fr = (frameRateWidget && frameRateWidget.value) || 24;
                     if (duration > 0) idx = Math.min(idx, Math.max(0, Math.ceil(duration * fr) - 1));
-                    if (singleFrameIndexWidget) singleFrameIndexWidget.value = idx;
+                    if (entry.widget) entry.widget.value = idx;
                     node.syncSingleFrameUI();
-                    seekToSingleFrame();
+                    seekToSingleFrame(rowIndex);
                     if (app.graph) app.graph.setDirtyCanvas(true, false);
                 };
 
                 singleFrameToggle.onchange = () => {
                     if (singleFrameModeWidget) singleFrameModeWidget.value = singleFrameToggle.checked;
                     node.syncSingleFrameUI();
-                    seekToSingleFrame();
+                    seekToSingleFrame(0, true);
                     if (app.graph) app.graph.setDirtyCanvas(true, false);
                 };
-                singleFrameSlider.oninput = (e) => setSingleFrameIndex(e.target.value);
-                singleFrameNumber.onchange = (e) => setSingleFrameIndex(e.target.value);
-                singleFramePrev.onclick = () =>
-                    setSingleFrameIndex((parseInt(singleFrameIndexWidget && singleFrameIndexWidget.value) || 0) - 1);
-                singleFrameNext.onclick = () =>
-                    setSingleFrameIndex((parseInt(singleFrameIndexWidget && singleFrameIndexWidget.value) || 0) + 1);
+                singleFrameRows.forEach((entry, rowIndex) => {
+                    entry.slider.oninput = (e) => setSingleFrameIndex(rowIndex, e.target.value);
+                    entry.number.onchange = (e) => setSingleFrameIndex(rowIndex, e.target.value);
+                    entry.prev.onclick = () =>
+                        setSingleFrameIndex(rowIndex, (parseInt(entry.widget && entry.widget.value) || 0) - 1);
+                    entry.next.onclick = () =>
+                        setSingleFrameIndex(rowIndex, (parseInt(entry.widget && entry.widget.value) || 0) + 1);
+                });
 
                 // Keep the DOM controls in sync when the standard widgets are edited
-                for (const w of [singleFrameModeWidget, singleFrameIndexWidget]) {
-                    if (!w) continue;
+                if (singleFrameModeWidget) {
+                    const origCallback = singleFrameModeWidget.callback;
+                    singleFrameModeWidget.callback = function () {
+                        if (origCallback) origCallback.apply(this, arguments);
+                        if (node.syncSingleFrameUI) node.syncSingleFrameUI();
+                        seekToSingleFrame(0, true);
+                    };
+                }
+                singleFrameRows.forEach((entry, rowIndex) => {
+                    const w = entry.widget;
+                    if (!w) return;
                     const origCallback = w.callback;
                     w.callback = function () {
                         if (origCallback) origCallback.apply(this, arguments);
                         if (node.syncSingleFrameUI) node.syncSingleFrameUI();
-                        seekToSingleFrame();
+                        seekToSingleFrame(rowIndex);
                     };
-                }
+                });
                 setTimeout(() => { if (node.syncSingleFrameUI) node.syncSingleFrameUI(); }, 60);
 
 
@@ -1131,7 +1176,7 @@ app.registerExtension({
                     // from letting the node be squished too thin, completely preventing overlap.
                     node.domWidget.computeSize = function (width) {
                         const nodeWidth = node.size?.[0] || width || 690;
-                        return [Math.max(10, nodeWidth - 30), 250];
+                        return [Math.max(10, nodeWidth - 30), 360]; // +110 for 4 single-frame rows
                     };
 
                     // Applies the default creation bounds natively, increased default height
@@ -1143,8 +1188,8 @@ app.registerExtension({
 
                         // INCREASE DEFAULT HEIGHT HERE:
                         // Change the 620 below to adjust the starting height of the node
-                        if (node.size[1] < 740) {
-                            node.size[1] = 740;
+                        if (node.size[1] < 850) {
+                            node.size[1] = 850;
                         }
 
                         // Trigger manual resize call so the vertical math applies instantly
@@ -1623,7 +1668,7 @@ app.registerExtension({
                     updateUI();
                     updateCropUI();
                     if (node.syncSingleFrameUI) node.syncSingleFrameUI();
-                    seekToSingleFrame();
+                    seekToSingleFrame(0, true);
                 };
 
                 // Loop Trim during Native Playback

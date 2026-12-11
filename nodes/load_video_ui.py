@@ -2,7 +2,10 @@
 # (https://github.com/WhatDreamsCost/WhatDreamsCost-ComfyUI), GPL-3.0.
 # Changes in this extraction pack:
 #   - Added single-frame mode (single_frame_mode / single_frame_index inputs,
-#     appended after the original inputs to keep old workflows compatible).
+#     appended after the original inputs to keep old workflows compatible)
+#     and four always-on single-frame outputs (single_image_1..4, appended
+#     after the original outputs; single_frame_index_2..4 inputs appended
+#     after single_frame_index).
 #   - Hardened the preview/upload routes (video-extension allowlist for
 #     preview, basename sanitisation for chunked uploads).
 # See ../THIRD_PARTY_NOTICES.md for the full licence text.
@@ -107,13 +110,21 @@ class LoadVideoUI:
                 "crop_h": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.001}),
                 # --- Added by this extraction pack (appended at the end so
                 # existing workflows keep their widget order/values) ---
-                "single_frame_mode": ("BOOLEAN", {"default": False, "tooltip": "Output only one frame (selected by single_frame_index) instead of the trimmed range. Trim start/end are ignored while enabled; audio output is empty."}),
-                "single_frame_index": ("INT", {"default": 0, "min": 0, "max": 10000000, "step": 1, "tooltip": "0-based frame number from the start of the video, counted at frame_rate fps. Out-of-range values are clamped to the last frame."}),
+                "single_frame_mode": ("BOOLEAN", {"default": False, "tooltip": "Make the main images output only one frame (selected by single_frame_index, same as single_image_1) instead of the trimmed range. Trim start/end are ignored while enabled; audio output is empty. The single_image_1..4 outputs are always produced regardless of this toggle."}),
+                "single_frame_index": ("INT", {"default": 0, "min": 0, "max": 10000000, "step": 1, "tooltip": "Frame for single_image_1 (and for the main images output when single_frame_mode is on). 0-based frame number from the start of the video, counted at frame_rate fps; trim range is ignored. Out-of-range values are clamped to the last frame."}),
+                "single_frame_index_2": ("INT", {"default": 0, "min": 0, "max": 10000000, "step": 1, "tooltip": "Frame for single_image_2. 0-based, counted at frame_rate fps from the start of the video; trim range is ignored. Out-of-range values are clamped to the last frame."}),
+                "single_frame_index_3": ("INT", {"default": 0, "min": 0, "max": 10000000, "step": 1, "tooltip": "Frame for single_image_3. 0-based, counted at frame_rate fps from the start of the video; trim range is ignored. Out-of-range values are clamped to the last frame."}),
+                "single_frame_index_4": ("INT", {"default": 0, "min": 0, "max": 10000000, "step": 1, "tooltip": "Frame for single_image_4. 0-based, counted at frame_rate fps from the start of the video; trim range is ignored. Out-of-range values are clamped to the last frame."}),
             }
         }
 
-    RETURN_TYPES = ("IMAGE", "AUDIO", "FLOAT", "INT", "STRING")
-    RETURN_NAMES = ("images", "audio", "duration", "frame_count", "filename")
+    # single_image_1..4 appended after the original outputs so existing
+    # output links keep their positions.
+    RETURN_TYPES = ("IMAGE", "AUDIO", "FLOAT", "INT", "STRING",
+                    "IMAGE", "IMAGE", "IMAGE", "IMAGE")
+    RETURN_NAMES = ("images", "audio", "duration", "frame_count", "filename",
+                    "single_image_1", "single_image_2", "single_image_3",
+                    "single_image_4")
     FUNCTION = "load_video"
     CATEGORY = "WhatDreamsCost"
 
@@ -121,12 +132,13 @@ class LoadVideoUI:
     def VALIDATE_INPUTS(cls, video, **kwargs):
         return True
 
-    def load_video(self, video, frame_rate, display_mode, start_time, end_time, duration, start_frame, end_frame, duration_frames, custom_width=0, custom_height=0, resize_method="maintain aspect ratio", crop_x=0.0, crop_y=0.0, crop_w=1.0, crop_h=1.0, single_frame_mode=False, single_frame_index=0, **kwargs):
+    def load_video(self, video, frame_rate, display_mode, start_time, end_time, duration, start_frame, end_frame, duration_frames, custom_width=0, custom_height=0, resize_method="maintain aspect ratio", crop_x=0.0, crop_y=0.0, crop_w=1.0, crop_h=1.0, single_frame_mode=False, single_frame_index=0, single_frame_index_2=0, single_frame_index_3=0, single_frame_index_4=0, **kwargs):
         if not video:
             # Return blank defaults if no video is loaded
             empty_image = torch.zeros((1, 512, 512, 3), dtype=torch.float32)
             empty_audio = {"waveform": torch.zeros((1, 1, 44100)), "sample_rate": 44100}
-            return (empty_image, empty_audio, 0.0, 0, "")
+            return (empty_image, empty_audio, 0.0, 0, "",
+                    empty_image, empty_image, empty_image, empty_image)
 
         # 1. Resolve path using ComfyUI standard paths or Absolute Path
         video_path = video  # Try exact/absolute path first
@@ -272,6 +284,85 @@ class LoadVideoUI:
                 single_frame_index, video_duration, frame_rate
             )
 
+        def frame_to_rgb(frame):
+            """Decode one PyAV frame to a processed RGB ndarray.
+
+            Applies the same colorspace conversion, interactive crop,
+            resize, crop-to-fit and padding as the main extraction, so
+            single-frame outputs match frames from the main output.
+            """
+            # Fix PyAV color shift by forcing proper colorspace and range conversion.
+            # Omit dst_colorspace so swscale defaults naturally for RGB output
+            # (passing it can cause the YUV matrix to be applied incorrectly).
+            try:
+                reformatted = frame.reformat(
+                    format="rgb24",
+                    src_colorspace=src_colorspace,
+                    src_color_range=src_color_range,
+                    dst_color_range=dst_range
+                )
+                frame_rgb = reformatted.to_ndarray(format='rgb24')
+            except Exception as e:
+                # Fallback: if explicit color reformat fails, use PyAV's default conversion
+                print(f"[LoadVideoUI] Color reformat failed, using default: {e}")
+                frame_rgb = frame.to_ndarray(format='rgb24')
+
+            # Apply interactive crop first
+            if manual_crop_left > 0 or manual_crop_top > 0 or manual_crop_right > 0 or manual_crop_bottom > 0:
+                frame_rgb = frame_rgb[manual_crop_top:orig_h-manual_crop_bottom, manual_crop_left:orig_w-manual_crop_right, :]
+
+            # Now resize to the scaled dimensions
+            if scale_w != cropped_orig_w or scale_h != cropped_orig_h:
+                import cv2
+                frame_rgb = cv2.resize(frame_rgb, (scale_w, scale_h), interpolation=cv2.INTER_AREA)
+
+            if crop_left > 0 or crop_top > 0 or crop_right > 0 or crop_bottom > 0:
+                frame_rgb = frame_rgb[crop_top:scale_h-crop_bottom, crop_left:scale_w-crop_right, :]
+            if pad_left > 0 or pad_top > 0 or pad_right > 0 or pad_bottom > 0:
+                frame_rgb = np.pad(frame_rgb, ((pad_top, pad_bottom), (pad_left, pad_right), (0, 0)), mode='constant', constant_values=0)
+
+            return frame_rgb
+
+        def extract_single_frame(requested_index):
+            """Extract one frame as a [1, H, W, C] float tensor.
+
+            Same semantics as single-frame mode: 0-based index counted at
+            frame_rate fps from the start of the video, trim range
+            ignored, out-of-range clamped to the last frame.  Picks the
+            first decoded frame at or after the target time, matching
+            the main extraction's sampling.
+            """
+            _clamped, target_time, _end = single_frame_time_range(
+                requested_index, video_duration, frame_rate
+            )
+            if not video_stream:
+                return torch.zeros((1, 512, 512, 3), dtype=torch.float32)
+            if video_stream.time_base:
+                seek_pts = int(target_time / float(video_stream.time_base))
+            else:
+                seek_pts = int(target_time * av.time_base)
+            container.seek(seek_pts, stream=video_stream, backward=True)
+
+            chosen = None
+            last_frame = None
+            for frame in container.decode(video_stream):
+                frame_time = frame.time
+                if frame_time is None:
+                    frame_time = float(frame.pts * float(video_stream.time_base)) if frame.pts and video_stream.time_base else 0.0
+                last_frame = frame
+                if frame_time >= target_time - 1e-4:
+                    chosen = frame
+                    break
+            if chosen is None:
+                # Target is past the end (unknown duration): last frame.
+                chosen = last_frame
+            if chosen is None:
+                return torch.zeros((1, 512, 512, 3), dtype=torch.float32)
+            frame_rgb = frame_to_rgb(chosen)
+            return torch.from_numpy(
+                (frame_rgb.astype(np.float32) / 255.0)[np.newaxis, ...]
+            )
+
         # 2. Extract Video Frames (PyAV)
         frames = []
         image_tensor = None
@@ -314,36 +405,8 @@ class LoadVideoUI:
                 if frame_time > actual_end_time + frame_interval: 
                     break
                     
-                # Fix PyAV color shift by forcing proper colorspace and range conversion.
-                # Omit dst_colorspace so swscale defaults naturally for RGB output
-                # (passing it can cause the YUV matrix to be applied incorrectly).
-                try:
-                    frame = frame.reformat(
-                        format="rgb24",
-                        src_colorspace=src_colorspace,
-                        src_color_range=src_color_range,
-                        dst_color_range=dst_range
-                    )
-                    frame_rgb = frame.to_ndarray(format='rgb24')
-                except Exception as e:
-                    # Fallback: if explicit color reformat fails, use PyAV's default conversion
-                    print(f"[LoadVideoUI] Color reformat failed, using default: {e}")
-                    frame_rgb = frame.to_ndarray(format='rgb24')
-                
-                # Apply interactive crop first
-                if manual_crop_left > 0 or manual_crop_top > 0 or manual_crop_right > 0 or manual_crop_bottom > 0:
-                    frame_rgb = frame_rgb[manual_crop_top:orig_h-manual_crop_bottom, manual_crop_left:orig_w-manual_crop_right, :]
-                    
-                # Now resize to the scaled dimensions
-                if scale_w != cropped_orig_w or scale_h != cropped_orig_h:
-                    import cv2
-                    frame_rgb = cv2.resize(frame_rgb, (scale_w, scale_h), interpolation=cv2.INTER_AREA)
-                
-                if crop_left > 0 or crop_top > 0 or crop_right > 0 or crop_bottom > 0:
-                    frame_rgb = frame_rgb[crop_top:scale_h-crop_bottom, crop_left:scale_w-crop_right, :]
-                if pad_left > 0 or pad_top > 0 or pad_right > 0 or pad_bottom > 0:
-                    frame_rgb = np.pad(frame_rgb, ((pad_top, pad_bottom), (pad_left, pad_right), (0, 0)), mode='constant', constant_values=0)
-                
+                frame_rgb = frame_to_rgb(frame)
+
                 # Duplicate or skip frames perfectly based on timestamps to meet forced framerate.
                 # FIX: Use strictly less than (<) for actual_end_time to prevent the loop from fetching an extra +1 frame
                 # at the exact boundary of the duration slice!
@@ -458,6 +521,27 @@ class LoadVideoUI:
                 # Catch gracefully without breaking the pipeline execution
                 print(f"[LoadVideoUI] Audio track extraction skipped or failed: {e}")
 
+        # 4. Single-frame outputs (always produced, regardless of
+        # single_frame_mode, so they can be used as reference frames
+        # alongside the trimmed video).  Duplicate indices (after
+        # clamping) share one extraction.
+        single_indices = [single_frame_index, single_frame_index_2,
+                          single_frame_index_3, single_frame_index_4]
+        single_cache = {}
+        single_images = []
+        for pos, requested in enumerate(single_indices):
+            clamped, _start, _end = single_frame_time_range(
+                requested, video_duration, frame_rate
+            )
+            if clamped not in single_cache:
+                if pos == 0 and single_frame_mode:
+                    # Main output already is this exact frame; reuse it
+                    # so images == single_image_1 by construction.
+                    single_cache[clamped] = image_tensor[:1]
+                else:
+                    single_cache[clamped] = extract_single_frame(requested)
+            single_images.append(single_cache[clamped])
+
         # Always close container to free up system memory lock
         container.close()
         
@@ -472,4 +556,7 @@ class LoadVideoUI:
              calc_fr = float(frame_rate) if frame_rate > 0 else 24.0
              frame_count = int(np.floor(final_duration_sec * calc_fr))
 
-        return (image_tensor, audio_dict, final_duration_sec, frame_count, os.path.basename(video))
+        return (image_tensor, audio_dict, final_duration_sec, frame_count,
+                os.path.basename(video),
+                single_images[0], single_images[1],
+                single_images[2], single_images[3])

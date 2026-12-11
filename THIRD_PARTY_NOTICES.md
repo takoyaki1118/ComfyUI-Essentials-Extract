@@ -31,9 +31,11 @@ comply with GPL-3.0, including providing the corresponding source code.
 - Image Feed / Show Text: files unchanged apart from attribution headers.
   The original pack's JS symlink/install helper (`pysssss.py`) was NOT
   included; ComfyUI serves `web/` via `WEB_DIRECTORY`.
-- Load Video UI: frontend import paths adjusted; **single-frame mode added**
-  (`single_frame_mode` / `single_frame_index` inputs appended after the
-  original inputs, DOM controls in the trim area, `nodes/single_frame.py`
+- Load Video UI: frontend import paths adjusted; **single-frame mode and
+  four single-frame outputs added** (`single_frame_mode` /
+  `single_frame_index` / `single_frame_index_2..4` inputs appended after
+  the original inputs, `single_image_1..4` outputs appended after the
+  original outputs, DOM controls in the trim area, `nodes/single_frame.py`
   helper); preview route restricted to video file extensions and chunked
   upload filename sanitised with `basename`.
 

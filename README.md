@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Google Translate ノード（2種） | [AlekPet/ComfyUI_Custom_Nodes_AlekPet](https://github.com/AlekPet/ComfyUI_Custom_Nodes_AlekPet) | MIT |
 | Image Feed / Show Text | [pythongosssss/ComfyUI-Custom-Scripts](https://github.com/pythongosssss/ComfyUI-Custom-Scripts) | MIT |
-| Load Video UI（＋単一フレームモード追加） | [WhatDreamsCost/WhatDreamsCost-ComfyUI](https://github.com/WhatDreamsCost/WhatDreamsCost-ComfyUI) | GPL-3.0 |
+| Load Video UI（＋単一フレームモード／単一フレーム出力4つ追加） | [WhatDreamsCost/WhatDreamsCost-ComfyUI](https://github.com/WhatDreamsCost/WhatDreamsCost-ComfyUI) | GPL-3.0 |
 
 > **ライセンス注意**: Load Video UI のコードが GPL-3.0 のため、**このパック全体が GPL-3.0** で配布されます（全文は `LICENSE`）。MIT部分の表示は `THIRD_PARTY_NOTICES.md` にあります。再配布する場合は GPL-3.0 に従い、対応するソースコードの提供が必要です。
 
@@ -18,7 +18,7 @@
 - `GoogleTranslateCLIPTextEncodeNode`（Google Translate CLIP Text Encode Node）— 翻訳して CONDITIONING + STRING 出力
   - `manual_translate` を ON にすると「Manual Trasnlate」ボタンで手動翻訳（`/alekpet/translate_manual` ルート経由）、OFF なら実行時に自動翻訳
 - `ShowText|pysssss`（Show Text 🐍）— 入力テキストをノード上に表示
-- `LoadVideoUI`（Load Video UI）— 動画プレビュー付きローダー。出力は `images / audio / duration / frame_count / filename`
+- `LoadVideoUI`（Load Video UI）— 動画プレビュー付きローダー。出力は `images / audio / duration / frame_count / filename / single_image_1 / single_image_2 / single_image_3 / single_image_4`
 
 ### フロントエンド拡張
 
@@ -51,23 +51,36 @@
 
 ノードID・サーバールート・フロントエンド拡張名を元パックと同一にしているため、**元の3パック（ComfyUI_Custom_Nodes_AlekPet / ComfyUI-Custom-Scripts / WhatDreamsCost-ComfyUI）と同時インストールしないでください**。重複登録でエラーや二重表示になります。移行時は元パックを外してからこのパックを入れてください（ワークフロー側の変更は不要です）。
 
-## 単一フレームモード（Load Video UI への追加機能）
+## 単一フレームモード／単一フレーム出力4つ（Load Video UI への追加機能）
 
-読み込んだ動画の中の1フレームだけを選んで出力するモードです。
+読み込んだ動画の中から最大4つの単一フレームを選んで、それぞれ独立した IMAGE 出力として取り出せます。参照画像（first/last frame等）を複数枚まとめて用意する用途を想定しています。
+
+### 出力と入力の対応
+
+| 出力 | フレーム番号の入力 |
+| --- | --- |
+| `single_image_1` | `single_frame_index` |
+| `single_image_2` | `single_frame_index_2` |
+| `single_image_3` | `single_frame_index_3` |
+| `single_image_4` | `single_frame_index_4` |
+
+- `single_image_1`〜`4` は **「Single frame main output」トグルのON/OFFにかかわらず常に出力**されます。OFF時は通常のトリム動画 `images` と並行して参照フレームとして使えます。必要な出力だけ接続してください（「最大4つ」はこの形で満たします。有効化トグルはありません）
+- トグルON時はメイン出力 `images` が `single_image_1` と同じ1フレームになります（トリム範囲は無視、`frame_count` は 1、`duration` は `1 / frame_rate` 秒、**音声は空**）
+- 新規の出力・入力は既存の**末尾に追加**しているため、旧ワークフローを読み込んでも既存リンクの位置やウィジェット順・値は変わりません（新規入力は 0 で読み込まれます）
 
 ### 使い方
 
-- ノード下部のトリムエリアにある **「Single frame」チェックボックス**をONにし、スライダー／数値入力／◀▶ボタンでフレームを選ぶ。プレビューがそのフレームにシークして一時停止します
-- ノードの通常ウィジェット `single_frame_mode`（ON/OFF）と `single_frame_index`（フレーム番号）からも直接設定できます（こちらが正の値で、DOM側UIと双方向同期します）
+- ノード下部のトリムエリアにある **Frame 1〜4** の各行（スライダー／数値入力／◀▶ボタン）でフレームを選ぶ。操作した行のフレームへプレビューがシークして一時停止します。行はトグルOFFでも操作できます
+- **「Single frame main output」チェックボックス**をONにすると、メイン出力 `images` が Frame 1 の1フレームだけになります
+- ノードの通常ウィジェット（`single_frame_mode`、`single_frame_index`、`single_frame_index_2`〜`4`）からも直接設定できます（こちらが正の値で、DOM側UIと双方向同期します）
 
 ### 仕様
 
-- `single_frame_index` は **0始まり**、動画先頭から `frame_rate` fps で数えたフレーム番号です（フレーム `i` = 時刻 `i / frame_rate` 秒）。その時刻以降で最初にデコードされるフレームを出力します
-- 有効時はトリム範囲（start/end）は無視され、`images` は1枚だけのバッチ、`frame_count` は 1、`duration` は `1 / frame_rate` 秒を出力します
-- **音声は空**（無音1秒相当のデフォルト値）を出力します
+- フレーム番号は **0始まり**、動画先頭から `frame_rate` fps で数えた番号です（フレーム `i` = 時刻 `i / frame_rate` 秒）。その時刻以降で最初にデコードされるフレームを出力します
+- **トリム範囲（start/end）は無視**され、動画全体から選べます
 - 範囲外のインデックスはエラーにせず、**最終フレームにクランプ**します（負値は0）
-- クロップ／リサイズ等の他設定は通常モードと同じく適用されます
-- 新規入力は既存ウィジェットの**末尾に追加**しているため、旧ワークフローを読み込んでもウィジェット順・値はずれません（単一フレームモードはOFFで読み込まれます）
+- クロップ／リサイズ等の他設定はメイン出力と同じく適用されます
+- 同じフレーム番号を指定した出力同士はデコードを共有します（デフォルトの全て0なら抽出は1回だけ）。ただし接続していない出力分も含め、最大4フレーム分の抽出が毎回走る点は留意してください
 
 ## Google Translate のネットワークについて
 
@@ -81,18 +94,21 @@
 
 ## 検証済み / 未検証
 
-検証済み（ComfyUIモジュールをスタブした環境、テスト18件）:
+検証済み:
 
-- パックの読み込みとノード4件・ルート3件・`WEB_DIRECTORY` の登録、Load Video UI の入力順序互換
+- **ComfyUI実機**（マスター確認、v1.0.0時点）: 全ノードの正常動作と、実動画での単一フレーム出力
+- スタブ環境テスト24件: パックの読み込みとノード4件・ルート3件・`WEB_DIRECTORY` の登録、Load Video UI の入力順序・出力順序（9出力）互換
 - 単一フレーム抽出ロジック単体（クランプ・時刻範囲・フレーム選択）
-- ffmpeg生成の実動画（2秒/24fps、音声付き）をPyAVで実際にデコードし、通常モード／単一フレーム（30番・0番・範囲外クランプ）が全フレーム抽出の該当フレームと一致すること、単一フレーム時の音声が空であること
+- ffmpeg生成の実動画（2秒/24fps、音声付き）をPyAVで実際にデコードし、通常モード／単一フレーム（30番・0番・範囲外クランプ）、4つの単一フレーム出力（モードOFFでも出力、重複インデックス、範囲外クランプ、モードONで `images` = `single_image_1`、トリム無視、クロップ適用）が該当フレームと一致すること、単一フレームモード時の音声が空であること
 - Show Text の通知・ワークフローへの書き戻し
 - Google Translate の経路（モック）と、実ネットワークでの短文翻訳1回（`hello` → `こんにちは`、無料エンドポイント）
 - 全JSファイルの構文チェック（`node --check`）
+- 公式フロントエンド（`comfyui-frontend-package` 1.61.18）＋モックサーバーでのUI描画: 拡張JS読み込み、4ノード描画、単一フレームUI4行の表示と操作のウィジェット反映、Image Feed設定登録、ワークフローJSON往復
 
 未検証:
 
-- **ComfyUI実機での動作**（この検証環境にComfyUI/torchがないため）。特にフロントエンドUI（Image Feed表示、単一フレームのDOMコントロールとプレビュー連動、Vueノードモード等）は実機確認が必要です
+- **v1.1.0（単一フレーム出力4つ）のComfyUI実機での動作**（実機確認待ち）
+- Vueノードモードでの表示
 - APIキー使用時の公式API翻訳
 - 長尺・高解像度動画、各種コーデックでの単一フレーム抽出
 
