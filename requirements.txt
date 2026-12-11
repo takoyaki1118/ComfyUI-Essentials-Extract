@@ -1,0 +1,14 @@
+# ComfyUI-Essentials-Extract dependencies
+# (torch / numpy / aiohttp are provided by ComfyUI itself)
+
+# Google Translate nodes (AlekPet): provides the `googletrans` module.
+# Without an API key it uses Google Translate's free web endpoint;
+# set GOOGLE_TRANSLATION_API_KEY to use the official Cloud Translation API.
+googletrans-py
+requests
+
+# Load Video UI (WhatDreamsCost): video decoding.
+av
+# Only used when resizing frames (custom width/height); usually already
+# present in ComfyUI environments.
+opencv-python
