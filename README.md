@@ -18,7 +18,7 @@
 - `GoogleTranslateCLIPTextEncodeNode`（Google Translate CLIP Text Encode Node）— 翻訳して CONDITIONING + STRING 出力
   - `manual_translate` を ON にすると「Manual Trasnlate」ボタンで手動翻訳（`/alekpet/translate_manual` ルート経由）、OFF なら実行時に自動翻訳
 - `ShowText|pysssss`（Show Text 🐍）— 入力テキストをノード上に表示
-- `LoadVideoUI`（Load Video UI）— 動画プレビュー付きローダー。出力は `images / audio / duration / frame_count / filename / single_image_1 / single_image_2 / single_image_3 / single_image_4`
+- `LoadVideoUI`（Load Video UI）— 動画プレビュー付きローダー。出力は `images / audio / duration / frame_count / filename / single_image_1 / single_image_2 / single_image_3 / single_image_4 / keyframe_audio`
 
 ### フロントエンド拡張
 
@@ -65,7 +65,8 @@
 | `single_image_4` | `single_frame_index_4` |
 
 - `single_image_1`〜`4` は **「Single frame main output」トグルのON/OFFにかかわらず常に出力**されます。OFF時は通常のトリム動画 `images` と並行して参照フレームとして使えます。必要な出力だけ接続してください（「最大4つ」はこの形で満たします。有効化トグルはありません）
-- トグルON時はメイン出力 `images` が `single_image_1` と同じ1フレームになります（トリム範囲は無視、`frame_count` は 1、`duration` は `1 / frame_rate` 秒、**音声は空**）
+- トグルON時はメイン出力 `images` が `single_image_1` と同じ1フレームになります（トリム範囲は無視、`frame_count` は 1、`duration` は `1 / frame_rate` 秒、**メインの `audio` は空**）
+- `keyframe_audio` は **キーフレーム1（`single_frame_index`）の時刻からキーフレーム4（`single_frame_index_4`）の時刻まで**（終端は含まない）の音声です。キーフレーム間が15秒なら15秒の音声になります。トリム範囲とトグルON/OFFにかかわらず常に出力され、範囲外はクランプ、1と4が逆順なら入れ替え、同じフレームなら空音声になります。キーフレーム4枚と合わせて、生成側の音声参照にそのまま使えます
 - 新規の出力・入力は既存の**末尾に追加**しているため、旧ワークフローを読み込んでも既存リンクの位置やウィジェット順・値は変わりません（新規入力は 0 で読み込まれます）
 
 ### 使い方
@@ -97,9 +98,10 @@
 検証済み:
 
 - **ComfyUI実機**（マスター確認、v1.0.0時点）: 全ノードの正常動作と、実動画での単一フレーム出力
-- スタブ環境テスト24件: パックの読み込みとノード4件・ルート3件・`WEB_DIRECTORY` の登録、Load Video UI の入力順序・出力順序（9出力）互換
+- スタブ環境テスト28件: パックの読み込みとノード4件・ルート3件・`WEB_DIRECTORY` の登録、Load Video UI の入力順序・出力順序（10出力）互換
 - 単一フレーム抽出ロジック単体（クランプ・時刻範囲・フレーム選択）
 - ffmpeg生成の実動画（2秒/24fps、音声付き）をPyAVで実際にデコードし、通常モード／単一フレーム（30番・0番・範囲外クランプ）、4つの単一フレーム出力（モードOFFでも出力、重複インデックス、範囲外クランプ、モードONで `images` = `single_image_1`、トリム無視、クロップ適用）が該当フレームと一致すること、単一フレームモード時の音声が空であること
+- v1.1.1: メイン抽出のサンプリングで浮動小数点の累積誤差により1フレーム落ちていた問題（48フレーム動画で47フレーム、途中で1フレーム重複し最終フレーム欠落）を修正。通常モードでちょうど48フレーム・重複なし、`images[i]` と単一フレーム出力のインデックス `i` が最終フレームまで一致することを実動画テストで確認（12fps化で24フレーム、0.5〜1.5秒トリムで24フレーム、framesモードでも確認）
 - Show Text の通知・ワークフローへの書き戻し
 - Google Translate の経路（モック）と、実ネットワークでの短文翻訳1回（`hello` → `こんにちは`、無料エンドポイント）
 - 全JSファイルの構文チェック（`node --check`）
@@ -107,7 +109,8 @@
 
 未検証:
 
-- **v1.1.0（単一フレーム出力4つ）のComfyUI実機での動作**（実機確認待ち）
+- **v1.2.0（keyframe_audio追加）のComfyUI実機での動作**（実機確認待ち）
+- v1.2.0: `keyframe_audio` がキーフレーム1〜4範囲（実動画テストでフレーム6→30＝1.0秒、トリム無視、単一フレームモードでも出力、逆順入れ替え、同フレームで空）になることをPyAV実デコードで確認
 - Vueノードモードでの表示
 - APIキー使用時の公式API翻訳
 - 長尺・高解像度動画、各種コーデックでの単一フレーム抽出

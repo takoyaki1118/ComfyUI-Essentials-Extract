@@ -72,3 +72,21 @@ def pick_frame(frames, requested_index):
     elif index > count - 1:
         index = count - 1
     return frames[index]
+
+
+def keyframe_audio_time_range(first_index, last_index, duration_sec=None, frame_rate=24):
+    """Return ``(start_time, end_time)`` for the keyframe 1..4 audio span.
+
+    The span runs from the first keyframe's time to the fourth
+    keyframe's time (end exclusive), so a span whose keyframes are
+    exactly ``duration`` seconds apart yields ``duration`` seconds of
+    audio.  Indices are clamped like single frames; if the fourth
+    keyframe is before the first, the two are swapped.  Equal indices
+    give an empty span (``start_time == end_time``).
+    """
+    fps = float(frame_rate)
+    first = clamp_frame_index(first_index, duration_sec, fps)
+    last = clamp_frame_index(last_index, duration_sec, fps)
+    if last < first:
+        first, last = last, first
+    return first / fps, last / fps

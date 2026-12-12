@@ -37,7 +37,9 @@ comply with GPL-3.0, including providing the corresponding source code.
   the original inputs, `single_image_1..4` outputs appended after the
   original outputs, DOM controls in the trim area, `nodes/single_frame.py`
   helper); preview route restricted to video file extensions and chunked
-  upload filename sanitised with `basename`.
+  upload filename sanitised with `basename`; main-extraction sampling
+  given a 1e-4s tolerance so float drift in the accumulated target time
+  no longer drops one frame per range (v1.1.1).
 
 ---
 

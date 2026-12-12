@@ -8,6 +8,11 @@
 #     after single_frame_index).
 #   - Hardened the preview/upload routes (video-extension allowlist for
 #     preview, basename sanitisation for chunked uploads).
+#   - Fixed main-extraction sampling dropping one frame per range due to
+#     float drift in the accumulated target time (v1.1.1).
+#   - Added keyframe_audio output (v1.2.0): audio spanning the
+#     single_image_1..single_image_4 keyframe range, always produced
+#     regardless of single_frame_mode / trim range.
 # See ../THIRD_PARTY_NOTICES.md for the full licence text.
 import os
 import asyncio
@@ -20,9 +25,9 @@ from aiohttp import web
 import comfy.utils
 
 try:
-    from .single_frame import single_frame_time_range
+    from .single_frame import keyframe_audio_time_range, single_frame_time_range
 except ImportError:  # loaded as a top-level module (tests)
-    from single_frame import single_frame_time_range
+    from single_frame import keyframe_audio_time_range, single_frame_time_range
 
 _VIDEO_EXTENSIONS = ('.mp4', '.webm', '.mkv', '.avi', '.mov', '.m4v', '.flv', '.wmv')
 
@@ -110,7 +115,7 @@ class LoadVideoUI:
                 "crop_h": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 1.0, "step": 0.001}),
                 # --- Added by this extraction pack (appended at the end so
                 # existing workflows keep their widget order/values) ---
-                "single_frame_mode": ("BOOLEAN", {"default": False, "tooltip": "Make the main images output only one frame (selected by single_frame_index, same as single_image_1) instead of the trimmed range. Trim start/end are ignored while enabled; audio output is empty. The single_image_1..4 outputs are always produced regardless of this toggle."}),
+                "single_frame_mode": ("BOOLEAN", {"default": False, "tooltip": "Make the main images output only one frame (selected by single_frame_index, same as single_image_1) instead of the trimmed range. Trim start/end are ignored while enabled; audio output is empty. The single_image_1..4 and keyframe_audio outputs are always produced regardless of this toggle."}),
                 "single_frame_index": ("INT", {"default": 0, "min": 0, "max": 10000000, "step": 1, "tooltip": "Frame for single_image_1 (and for the main images output when single_frame_mode is on). 0-based frame number from the start of the video, counted at frame_rate fps; trim range is ignored. Out-of-range values are clamped to the last frame."}),
                 "single_frame_index_2": ("INT", {"default": 0, "min": 0, "max": 10000000, "step": 1, "tooltip": "Frame for single_image_2. 0-based, counted at frame_rate fps from the start of the video; trim range is ignored. Out-of-range values are clamped to the last frame."}),
                 "single_frame_index_3": ("INT", {"default": 0, "min": 0, "max": 10000000, "step": 1, "tooltip": "Frame for single_image_3. 0-based, counted at frame_rate fps from the start of the video; trim range is ignored. Out-of-range values are clamped to the last frame."}),
@@ -118,13 +123,16 @@ class LoadVideoUI:
             }
         }
 
-    # single_image_1..4 appended after the original outputs so existing
-    # output links keep their positions.
+    # single_image_1..4 and keyframe_audio appended after the original
+    # outputs so existing output links keep their positions.
+    # keyframe_audio is the audio from the single_image_1 frame time to
+    # the single_image_4 frame time (end exclusive), counted at
+    # frame_rate fps, trim range ignored, always produced.
     RETURN_TYPES = ("IMAGE", "AUDIO", "FLOAT", "INT", "STRING",
-                    "IMAGE", "IMAGE", "IMAGE", "IMAGE")
+                    "IMAGE", "IMAGE", "IMAGE", "IMAGE", "AUDIO")
     RETURN_NAMES = ("images", "audio", "duration", "frame_count", "filename",
                     "single_image_1", "single_image_2", "single_image_3",
-                    "single_image_4")
+                    "single_image_4", "keyframe_audio")
     FUNCTION = "load_video"
     CATEGORY = "WhatDreamsCost"
 
@@ -138,7 +146,8 @@ class LoadVideoUI:
             empty_image = torch.zeros((1, 512, 512, 3), dtype=torch.float32)
             empty_audio = {"waveform": torch.zeros((1, 1, 44100)), "sample_rate": 44100}
             return (empty_image, empty_audio, 0.0, 0, "",
-                    empty_image, empty_image, empty_image, empty_image)
+                    empty_image, empty_image, empty_image, empty_image,
+                    empty_audio)
 
         # 1. Resolve path using ComfyUI standard paths or Absolute Path
         video_path = video  # Try exact/absolute path first
@@ -410,7 +419,14 @@ class LoadVideoUI:
                 # Duplicate or skip frames perfectly based on timestamps to meet forced framerate.
                 # FIX: Use strictly less than (<) for actual_end_time to prevent the loop from fetching an extra +1 frame
                 # at the exact boundary of the duration slice!
-                while expected_target_time <= frame_time and expected_target_time < actual_end_time - 1e-5:
+                # The 1e-4 tolerance on frame_time matters: expected_target_time
+                # is accumulated by repeated += frame_interval, so float drift
+                # can push it a hair (~1e-16) past the matching frame's
+                # timestamp.  Without the tolerance that frame is skipped,
+                # the next frame is emitted twice, and the final frame of
+                # the range is lost (e.g. a 48-frame 24fps clip yielded 47
+                # frames, misaligning images[i] with single_image_* index i).
+                while expected_target_time <= frame_time + 1e-4 and expected_target_time < actual_end_time - 1e-5:
                     if image_tensor is None and expected_frames > 0:
                         # First frame: allocate the tensor
                         height, width = frame_rgb.shape[:2]
@@ -454,72 +470,109 @@ class LoadVideoUI:
             image_tensor = torch.zeros((1, 512, 512, 3), dtype=torch.float32)
 
         # 3. Extract Audio (PyAV)
-        audio_dict = {"waveform": torch.zeros((1, 1, 44100)), "sample_rate": 44100} # Default empty audio
-        
-        if not single_frame_mode and len(container.streams.audio) > 0:
+        empty_audio = {"waveform": torch.zeros((1, 1, 44100)), "sample_rate": 44100}
+
+        def extract_audio_range(range_start, range_end):
+            """Extract audio for [range_start, range_end) seconds.
+
+            Returns the empty default when there is no audio stream,
+            the range is empty, or extraction fails (never raises, so
+            a bad audio track cannot break the image outputs).
+            """
+            if range_end <= range_start or len(container.streams.audio) == 0:
+                return empty_audio
             try:
                 audio_stream = container.streams.audio[0]
-                audio_stream.thread_type = "AUTO"
+                try:
+                    # May already be set by an earlier extraction in
+                    # this load; newer PyAV rejects changing it once
+                    # the codec is open.
+                    audio_stream.thread_type = "AUTO"
+                except Exception:
+                    pass
                 sample_rate = getattr(audio_stream, 'rate', 44100) or 44100
-                
+
                 # We must seek again on the container specifically for the audio stream
                 if audio_stream.time_base:
-                    seek_pts = int(actual_start_time / float(audio_stream.time_base))
+                    seek_pts = int(range_start / float(audio_stream.time_base))
                 else:
-                    seek_pts = int(actual_start_time * av.time_base)
-                    
+                    seek_pts = int(range_start * av.time_base)
+
                 container.seek(seek_pts, stream=audio_stream, backward=True)
-                
+
                 # Resample to standard float planar format (fltp)
                 resampler = av.AudioResampler(format='fltp')
-                
+
                 audio_data = []
                 first_frame_time = None
-                
+
                 for frame in container.decode(audio_stream):
                     frame_time = frame.time
                     if frame_time is None:
                         frame_time = float(frame.pts * float(audio_stream.time_base)) if frame.pts and audio_stream.time_base else 0.0
-                        
+
                     # Give a small 1-second buffer to ensure we catch end frames
-                    if frame_time > actual_end_time + 1.0: 
+                    if frame_time > range_end + 1.0:
                         break
-                        
+
                     if first_frame_time is None:
                         first_frame_time = frame_time
-                        
+
                     resampled_frames = resampler.resample(frame)
                     for r_frame in resampled_frames:
                         audio_data.append(r_frame.to_ndarray())
-                        
-                if audio_data:
-                    # Concatenate all frames horizontally along the sample axis
-                    waveform_np = np.concatenate(audio_data, axis=1)
-                    waveform = torch.from_numpy(waveform_np).float()
-                    
-                    if first_frame_time is None:
-                        first_frame_time = 0.0
-                        
-                    # Calculate exact slice points to trim precisely
-                    offset_sec = max(0.0, actual_start_time - first_frame_time)
-                    start_sample = int(offset_sec * sample_rate)
-                    
-                    duration_sec_audio = actual_end_time - actual_start_time
-                    end_sample = start_sample + int(duration_sec_audio * sample_rate)
-                    
-                    # Trim array bounds properly
-                    if end_sample > start_sample:
-                        waveform = waveform[:, start_sample:end_sample]
-                    else:
-                        waveform = waveform[:, start_sample:]
-                        
-                    # Expand to ComfyUI Audio standard [batch_size, channels, samples]
-                    waveform = waveform.unsqueeze(0)
-                    audio_dict = {"waveform": waveform, "sample_rate": sample_rate}
-                    
+
+                if not audio_data:
+                    return empty_audio
+
+                # Concatenate all frames horizontally along the sample axis
+                waveform_np = np.concatenate(audio_data, axis=1)
+                waveform = torch.from_numpy(waveform_np).float()
+
+                if first_frame_time is None:
+                    first_frame_time = 0.0
+
+                # Calculate exact slice points to trim precisely
+                offset_sec = max(0.0, range_start - first_frame_time)
+                start_sample = int(offset_sec * sample_rate)
+
+                duration_sec_audio = range_end - range_start
+                end_sample = start_sample + int(duration_sec_audio * sample_rate)
+
+                # Trim array bounds properly
+                if end_sample > start_sample:
+                    waveform = waveform[:, start_sample:end_sample]
+                else:
+                    waveform = waveform[:, start_sample:]
+
+                if waveform.shape[-1] == 0:
+                    return empty_audio
+
+                # Expand to ComfyUI Audio standard [batch_size, channels, samples]
+                waveform = waveform.unsqueeze(0)
+                return {"waveform": waveform, "sample_rate": sample_rate}
+
             except Exception as e:
                 # Catch gracefully without breaking the pipeline execution
                 print(f"[LoadVideoUI] Audio track extraction skipped or failed: {e}")
+                return empty_audio
+
+        # Main audio follows the trim range (empty in single-frame mode,
+        # as before).  keyframe_audio always spans the
+        # single_image_1..single_image_4 keyframe range, ignoring the
+        # trim range and single_frame_mode, mirroring single_image_1..4.
+        audio_dict = empty_audio
+        if not single_frame_mode:
+            audio_dict = extract_audio_range(actual_start_time, actual_end_time)
+
+        kf_audio_start, kf_audio_end = keyframe_audio_time_range(
+            single_frame_index, single_frame_index_4, video_duration, frame_rate
+        )
+        if (kf_audio_start, kf_audio_end) == (actual_start_time, actual_end_time) \
+                and audio_dict is not empty_audio:
+            keyframe_audio_dict = audio_dict
+        else:
+            keyframe_audio_dict = extract_audio_range(kf_audio_start, kf_audio_end)
 
         # 4. Single-frame outputs (always produced, regardless of
         # single_frame_mode, so they can be used as reference frames
@@ -559,4 +612,5 @@ class LoadVideoUI:
         return (image_tensor, audio_dict, final_duration_sec, frame_count,
                 os.path.basename(video),
                 single_images[0], single_images[1],
-                single_images[2], single_images[3])
+                single_images[2], single_images[3],
+                keyframe_audio_dict)

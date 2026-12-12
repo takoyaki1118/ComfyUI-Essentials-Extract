@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-essentials-extract"
-description = "Minimal extraction: Google Translate (AlekPet), Image Feed + Show Text (pythongosssss), Load Video UI with single-frame mode and 4 single-frame outputs (WhatDreamsCost)"
-version = "1.1.0"
+description = "Minimal extraction: Google Translate (AlekPet), Image Feed + Show Text (pythongosssss), Load Video UI with single-frame mode, 4 single-frame outputs and keyframe-range audio (WhatDreamsCost)"
+version = "1.2.0"
 license = { file = "LICENSE" }
 
 [tool.comfy]
