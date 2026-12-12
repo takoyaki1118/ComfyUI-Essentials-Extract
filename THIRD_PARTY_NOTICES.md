@@ -25,7 +25,15 @@ comply with GPL-3.0, including providing the corresponding source code.
   `web/js/` layout; an unused `makeModal` import (and with it the original
   993-line `utils.js` dependency) was dropped. The `Translator` client is
   created lazily on first use instead of at import time, so a
-  client-initialisation failure cannot prevent node registration. The original pack's auto-installer
+  client-initialisation failure cannot prevent node registration.
+  v1.2.1: `translate()` gained a fallback chain -- when googletrans
+  fails (e.g. the `TypeError` from `json.loads(None)` when Google
+  rate-limits the free endpoint with HTTP 429, common on shared IPs
+  such as Colab), it retries via `translate_a/single` with
+  `client=dict-chrome-ex`, then `client=gtx`, and raises a clear
+  `RuntimeError` if every route fails; the manual-translate route
+  returns the original text plus an `error` field instead of a 500.
+  The original pack's auto-installer
   (pip-installing dependencies on startup) was NOT included; use
   `requirements.txt` instead.
 - Image Feed / Show Text: files unchanged apart from attribution headers.

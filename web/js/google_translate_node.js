@@ -50,11 +50,29 @@ function manual_translate_prompt() {
         return;
       }
 
+      if (responseData.error) {
+        // Translation failed on the server; keep the original text.
+        console.log("Error translate manual: " + responseData.error);
+        app.extensionManager.toast.add({
+          severity: "error",
+          summary: "Translation failed",
+          detail: responseData.error,
+          life: 10000,
+        });
+        return;
+      }
+
       if (responseData.hasOwnProperty("translate_prompt")) {
         widget_textmultiline.value = responseData.translate_prompt;
       }
     } catch (e) {
-      throw new Error(e);
+      console.log("Error translate manual: " + e);
+      app.extensionManager.toast.add({
+        severity: "error",
+        summary: "Translation failed",
+        detail: String(e),
+        life: 10000,
+      });
     }
   };
 }

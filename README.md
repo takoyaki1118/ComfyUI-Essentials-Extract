@@ -39,7 +39,7 @@
    ```
 
    - `googletrans-py` … Google Translate用（`googletrans` モジュールを提供）
-   - `requests` … APIキー使用時の翻訳リクエスト用
+   - `requests` … APIキー使用時の翻訳リクエストと、翻訳フォールバック経路用
    - `av`（PyAV）… Load Video UI の動画デコード用
    - `opencv-python` … リサイズ（custom width/height指定時）のみ使用。多くの環境では導入済み
    - torch / numpy / aiohttp は ComfyUI 本体が提供します
@@ -86,7 +86,8 @@
 ## Google Translate のネットワークについて
 
 - APIキーなし: `googletrans-py` が Google Translate の無料Webエンドポイントへテキストを送信します（非公式経路のため、仕様変更で使えなくなる可能性があります）
-- 環境変数 `GOOGLE_TRANSLATION_API_KEY` を設定すると、公式 Cloud Translation API（`translation.googleapis.com`）を使います。課金対象になり得るので注意してください
+- **フォールバック（v1.2.1）**: 無料エンドポイントはIP単位でレート制限/ブロック（HTTP 429等）されることがあり、Colab等の共有IPでは特に起きやすいです。その場合 `googletrans-py` は応答形式の想定外れで `TypeError: the JSON object must be str, bytes or bytearray, not NoneType` を投げます。本パックではこの失敗を捕捉し、`translate.googleapis.com/translate_a/single` を `client=dict-chrome-ex` → `client=gtx` の順（制限が独立している経路）で直接叩いて翻訳を継続します（長文は1500文字程度に分割）。全経路が失敗した場合は、原文を黙って返さず、原因と対処を含むエラーを表示して止まります。手動翻訳ボタン経由の場合は原文を保持したままエラーをトースト表示します
+- 環境変数 `GOOGLE_TRANSLATION_API_KEY` を設定すると、公式 Cloud Translation API（`translation.googleapis.com`）を使います（この場合はフォールバックせず公式APIのみ）。課金対象になり得るので注意してください
 - いずれの場合も、翻訳対象テキストが Google のサーバーへ送信されます
 
 ## セキュリティ上の注意（Load Video UI ルート）
@@ -98,7 +99,8 @@
 検証済み:
 
 - **ComfyUI実機**（マスター確認、v1.0.0時点）: 全ノードの正常動作と、実動画での単一フレーム出力
-- スタブ環境テスト28件: パックの読み込みとノード4件・ルート3件・`WEB_DIRECTORY` の登録、Load Video UI の入力順序・出力順序（10出力）互換
+- スタブ環境テスト34件: パックの読み込みとノード4件・ルート3件・`WEB_DIRECTORY` の登録、Load Video UI の入力順序・出力順序（10出力）互換
+- v1.2.1: Google Translate のフォールバック（googletransが上記TypeErrorを投げるモック→`dict-chrome-ex`で成功、`dict-chrome-ex`が429→`gtx`で成功、全滅→分かりやすいRuntimeError、長文分割、言語コード変換、手動翻訳ルートのエラー応答）をモックで確認。実ネットワークでもフォールバック経路の実翻訳を確認（`猫が好きです` → `i like cats`。このVMではgoogletrans経路自体が失敗し、フォールバックで救済されることも実地確認）
 - 単一フレーム抽出ロジック単体（クランプ・時刻範囲・フレーム選択）
 - ffmpeg生成の実動画（2秒/24fps、音声付き）をPyAVで実際にデコードし、通常モード／単一フレーム（30番・0番・範囲外クランプ）、4つの単一フレーム出力（モードOFFでも出力、重複インデックス、範囲外クランプ、モードONで `images` = `single_image_1`、トリム無視、クロップ適用）が該当フレームと一致すること、単一フレームモード時の音声が空であること
 - v1.1.1: メイン抽出のサンプリングで浮動小数点の累積誤差により1フレーム落ちていた問題（48フレーム動画で47フレーム、途中で1フレーム重複し最終フレーム欠落）を修正。通常モードでちょうど48フレーム・重複なし、`images[i]` と単一フレーム出力のインデックス `i` が最終フレームまで一致することを実動画テストで確認（12fps化で24フレーム、0.5〜1.5秒トリムで24フレーム、framesモードでも確認）
@@ -109,7 +111,7 @@
 
 未検証:
 
-- **v1.2.0（keyframe_audio追加）のComfyUI実機での動作**（実機確認待ち）
+- **v1.2.1（翻訳フォールバック追加）のComfyUI実機での動作**（実機確認待ち。Colabで429が出ていた環境での再確認が本命）
 - v1.2.0: `keyframe_audio` がキーフレーム1〜4範囲（実動画テストでフレーム6→30＝1.0秒、トリム無視、単一フレームモードでも出力、逆順入れ替え、同フレームで空）になることをPyAV実デコードで確認
 - Vueノードモードでの表示
 - APIキー使用時の公式API翻訳
